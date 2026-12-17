@@ -100,6 +100,65 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+  /research/answers:
+    post:
+      operationId: startResearchAnswer
+      summary: Queue an evidence-backed answer to a free-form company question
+      description: >-
+        Poll the returned job at /research/jobs/{job_id}. For a follow-up, pass the ID of a
+        completed job from the same project and ticker. Unavailable context returns 404.
+        Use a new idempotency key for each question; reusing one with different input returns 409.
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{8,128}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticker, question]
+              properties:
+                ticker: { type: string, pattern: '^[A-Za-z][A-Za-z0-9.]{0,9}$' }
+                question: { type: string, minLength: 5, maxLength: 500 }
+                context_job_id: { type: string, format: uuid }
+            example:
+              ticker: NVDA
+              question: What changed after NVIDIA’s latest earnings, and what risks could change the outlook?
+      responses:
+        '202':
+          description: Research question accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StartResearchJobResponse' }
+        '200':
+          description: Existing job for the same idempotent request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StartResearchJobResponse' }
+        '400':
+          $ref: '#/components/responses/Error'
+          description: Invalid body, question, ticker, or idempotency key
+        '401':
+          $ref: '#/components/responses/Error'
+          description: Invalid or missing credentials
+        '403':
+          $ref: '#/components/responses/Error'
+          description: Missing research access
+        '404':
+          $ref: '#/components/responses/Error'
+          description: Prior context is unavailable
+        '409':
+          $ref: '#/components/responses/Error'
+          description: This idempotency key belongs to a different research request
+        '429':
+          $ref: '#/components/responses/Error'
+          description: Research job or API request quota exceeded
+        '503':
+          $ref: '#/components/responses/Error'
+          description: Research admission temporarily unavailable
   /research/agentkey:
     post:
       operationId: researchWithAgentKey
@@ -377,6 +436,26 @@ components:
         completed_at: { type: [string, 'null'], format: date-time }
         retry_at: { type: [string, 'null'], format: date-time }
         request_id: { type: string, format: uuid }
+    ResearchAnswer:
+      type: object
+      required: [status, sections]
+      properties:
+        status:
+          type: string
+          enum: [answered, partial, unavailable]
+          description: Whether research answered the question, confirmed only part of it, or could not provide a supported answer.
+        sections:
+          type: array
+          items:
+            type: object
+            required: [ticker, text, sourceUrls]
+            properties:
+              ticker: { type: string }
+              text: { type: string }
+              sourceUrls:
+                type: array
+                items: { type: string, format: uri }
+        limitation: { type: string, description: The part the available evidence could not establish. }
     CompanySnapshot:
       type: object
       required: [type, ticker, generated_at, market, evidence, limitations]
@@ -384,6 +463,7 @@ components:
         type: { type: string, const: company_snapshot }
         ticker: { type: string }
         generated_at: { type: string, format: date-time }
+        answer: { $ref: '#/components/schemas/ResearchAnswer' }
         market:
           type: object
           required: [tokenized_equity_spot, stock_perpetual]
